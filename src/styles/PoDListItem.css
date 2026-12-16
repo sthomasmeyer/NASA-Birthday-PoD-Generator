@@ -1,28 +1,34 @@
 .PoDListItem {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr);
-  gap: clamp(1.25rem, 2.5vw, 2rem);
+  grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr);
+  gap: clamp(1rem, 2vw, 1.65rem);
   align-items: start;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-top-color: var(--specular-top);
   box-shadow: var(--shadow-surface);
   border-radius: 12px;
-  padding: clamp(1rem, 2.2vw, 1.75rem);
+  padding: clamp(0.85rem, 1.5vw, 1.2rem);
 }
 
 .PoDListItem-stage-column {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.6rem;
 }
 
+/*
+ * Viewport-Calibrated Gallery Stage
+ * ---------------------------------------------------------------------------
+ * Reserves space for the single-row header (~58px), compact above-stage year
+ * timeline (~94px), and card chrome (~68px) so the complete NASA image, video,
+ * or embed fits above the fold from 720px laptops to 1440p+ monitors with zero
+ * layout shift (CLS === 0).
+ */
 .PoDListItem-stage {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 10;
-  min-height: 360px;
-  max-height: 70vh;
+  height: clamp(280px, calc(100dvh - 275px), 620px);
   background-color: var(--bg-stage);
   border: 1px solid oklch(100% 0 0 / 0.08);
   border-radius: 9px;
@@ -54,64 +60,155 @@
 .PoDListItem-image-wrapper img {
   display: block;
   max-width: 100%;
-  max-height: 68vh;
+  max-height: 100%;
   width: auto;
   height: auto;
   object-fit: contain;
+  transition: opacity 140ms var(--ease-spring);
 }
 
+.PoDListItem-image-wrapper img.is-loading {
+  opacity: 0;
+}
+
+.PoDListItem-image-wrapper img.is-loaded {
+  opacity: 1;
+}
+
+/* WHY: Doherty-threshold hysteresis (200ms delay) prevents flicker on warm or
+   fast-CDN images while still giving clear telemetry when NASA's image host
+   takes longer during rapid keyboard scrubbing. */
+.PoDListItem-image-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.08em;
+  color: oklch(72% 0.005 95);
+  pointer-events: none;
+  opacity: 0;
+  animation: pod-image-status-reveal 180ms ease 200ms forwards;
+}
+
+@keyframes pod-image-status-reveal {
+  to {
+    opacity: 1;
+  }
+}
+
+/* WHY: `container-type: size` lets 16:9 iframes clamp simultaneously to both
+   stage width (`cqw`) and stage height (`cqh`), preventing clipped YouTube or
+   Vimeo player controls when the viewport-calibrated stage is shorter than
+   a full-width 16:9 box. */
 .PoDListItem-video-wrapper {
   width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  container-type: size;
 }
 
-.PoDListItem-video-wrapper video,
-.PoDListItem-video-wrapper iframe {
+.PoDListItem-video-wrapper video {
   display: block;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  height: 100%;
+  object-fit: contain;
+  border: 0;
+  background-color: var(--bg-stage);
+}
+
+.PoDListItem-video-wrapper iframe {
+  display: block;
+  width: min(100cqw, calc(100cqh * 16 / 9));
+  height: min(100cqh, calc(100cqw * 9 / 16));
   border: 0;
   background-color: var(--bg-stage);
 }
 
 .PoDListItem-stage-footer {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
+  flex-direction: column;
+  gap: 0.45rem;
   padding: 0.15rem 0.1rem 0;
 }
 
-.PoDListItem-credit-group {
+.PoDListItem-stage-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.55rem;
+  justify-content: space-between;
+  gap: 0.65rem;
   min-width: 0;
 }
 
-.PoDListItem-media-badge {
+/* Semantic source-identity telemetry chips (matching Latency Lab RGB system) */
+.PoDListItem-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  min-width: 64px;
+  justify-content: center;
+  padding: 0.2rem 0.5rem;
   font-family: var(--font-mono);
   font-size: 0.66rem;
   font-weight: var(--weight-semibold);
-  letter-spacing: 0.07em;
-  padding: 0.2rem 0.48rem;
-  border-radius: 4px;
-  background-color: var(--bg-recessed);
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  border-radius: 5px;
   border: 1px solid var(--border-hairline);
+  background-color: var(--bg-recessed);
   color: var(--ink-secondary);
+  cursor: help;
+  touch-action: manipulation;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    border-color 140ms var(--ease-spring),
+    background-color 140ms var(--ease-spring);
+}
+
+.PoDListItem-source-chip--local {
+  color: var(--source-local-ink);
+  background-color: var(--source-local-bg);
+  border-color: var(--source-local-border);
+}
+
+.PoDListItem-source-chip--edge {
+  color: var(--source-edge-ink);
+  background-color: var(--source-edge-bg);
+  border-color: var(--source-edge-border);
+}
+
+.PoDListItem-source-chip--origin {
+  color: var(--source-origin-ink);
+  background-color: var(--source-origin-bg);
+  border-color: var(--source-origin-border);
+}
+
+.PoDListItem-source-chip:hover {
+  border-color: currentColor;
 }
 
 .PoDListItem-credit {
+  margin: 0;
   font-family: var(--font-sans);
   font-size: 0.78rem;
+  line-height: 1.45;
   color: var(--ink-muted);
+  text-wrap: pretty;
 }
 
 .PoDListItem-links {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .PoDListItem-ext-link {
@@ -140,16 +237,24 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 1.15rem;
+  gap: 0.9rem;
   min-width: 0;
 }
 
 .PoDListItem-plaque-header {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
-  padding-bottom: 0.95rem;
+  gap: 0.4rem;
+  padding-bottom: 0.75rem;
   border-bottom: 1px solid var(--border-hairline);
+}
+
+.PoDListItem-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.65rem;
 }
 
 .PoDListItem-date {
@@ -164,7 +269,7 @@
 .PoDListItem-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(1.35rem, 2vw, 1.8rem);
+  font-size: clamp(1.36rem, 2vw, 1.78rem);
   font-weight: var(--weight-semibold);
   letter-spacing: -0.025em;
   line-height: 1.16;
@@ -179,9 +284,9 @@
 .PoDListItem-explanation {
   margin: 0;
   font-family: var(--font-prose);
-  font-size: 0.975rem;
+  font-size: 0.94rem;
   font-weight: var(--weight-regular);
-  line-height: 1.65;
+  line-height: 1.6;
   color: var(--ink-primary);
   text-wrap: pretty;
 }
@@ -195,7 +300,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding-top: 1rem;
+  padding-top: 0.8rem;
   border-top: 1px solid var(--border-hairline);
 }
 
@@ -238,6 +343,17 @@
   }
 
   .PoDListItem-stage {
-    min-height: 280px;
+    height: clamp(230px, 52vw, 400px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .PoDListItem-image-wrapper img {
+    transition: none;
+  }
+
+  .PoDListItem-image-status {
+    animation: none;
+    opacity: 1;
   }
 }

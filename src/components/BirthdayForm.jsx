@@ -17,13 +17,28 @@ const MONTHS = [
   { value: 12, label: '12 - December' },
 ];
 
+const DAY_OPTIONS_BY_LENGTH = {
+  29: Array.from({ length: 29 }, (_, idx) => ({
+    value: idx + 1,
+    label: String(idx + 1).padStart(2, '0'),
+  })),
+  30: Array.from({ length: 30 }, (_, idx) => ({
+    value: idx + 1,
+    label: String(idx + 1).padStart(2, '0'),
+  })),
+  31: Array.from({ length: 31 }, (_, idx) => ({
+    value: idx + 1,
+    label: String(idx + 1).padStart(2, '0'),
+  })),
+};
+
 export function getDaysInMonth(selectedMonth) {
   const m = Number(selectedMonth);
   if (m === 2) {
     // Allow Feb 29 for leap-year birthdays (1996, 2000, ..., 2024).
     return 29;
   }
-  if ([4, 6, 9, 11].includes(m)) {
+  if (m === 4 || m === 6 || m === 9 || m === 11) {
     return 30;
   }
   return 31;
@@ -61,62 +76,49 @@ function BirthdayForm({
     onDateChange(month, nextDay);
   };
 
-  const dayOptions = Array.from({ length: maxVal }, (_, idx) => idx + 1);
+  const dayOptions = DAY_OPTIONS_BY_LENGTH[maxVal] || DAY_OPTIONS_BY_LENGTH[31];
 
   return (
-    <section className='BirthdayForm' aria-label='Date Selector'>
-      <div className='BirthdayForm-instructions'>
-        <p>
-          Choose a birthday, anniversary, or any calendar date to explore every
-          NASA Astronomy Picture of the Day captured on that day since June
-          1995.
-        </p>
-      </div>
+    <div
+      className='BirthdayForm-controls'
+      role='group'
+      aria-label='Archive Date Dials'
+    >
+      <select
+        className='BirthdayForm-select numeric-readout'
+        value={month}
+        onChange={handleMonthChange}
+        aria-label='Month'
+      >
+        {MONTHS.map((m) => (
+          <option key={m.value} value={m.value}>
+            {m.label}
+          </option>
+        ))}
+      </select>
 
-      <div className='BirthdayForm-controls' role='group' aria-label='Archive Date Dials'>
-        <label className='BirthdayForm-field'>
-          <span className='BirthdayForm-label instrument-badge'>MONTH</span>
-          <select
-            className='BirthdayForm-select numeric-readout'
-            value={month}
-            onChange={handleMonthChange}
-            aria-label='Month'
-          >
-            {MONTHS.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </label>
+      <select
+        className='BirthdayForm-select BirthdayForm-select--day numeric-readout'
+        value={day}
+        onChange={handleDayChange}
+        aria-label='Day of Month'
+      >
+        {dayOptions.map((d) => (
+          <option key={d.value} value={d.value}>
+            {d.label}
+          </option>
+        ))}
+      </select>
 
-        <label className='BirthdayForm-field BirthdayForm-field--day'>
-          <span className='BirthdayForm-label instrument-badge'>DAY</span>
-          <select
-            className='BirthdayForm-select numeric-readout'
-            value={day}
-            onChange={handleDayChange}
-            aria-label='Day of Month'
-          >
-            {dayOptions.map((d) => (
-              <option key={d} value={d}>
-                {String(d).padStart(2, '0')}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <button
-          type='button'
-          className='BirthdayForm-today instrument-badge'
-          onClick={onSelectToday}
-          disabled={isTodaySelected}
-          title="Jump to today's calendar date and current year"
-        >
-          TODAY
-        </button>
-      </div>
-    </section>
+      <button
+        type='button'
+        className='BirthdayForm-today instrument-badge'
+        onClick={onSelectToday}
+        disabled={isTodaySelected}
+      >
+        TODAY
+      </button>
+    </div>
   );
 }
 

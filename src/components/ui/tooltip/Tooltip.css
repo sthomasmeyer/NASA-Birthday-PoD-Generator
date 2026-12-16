@@ -1,0 +1,86 @@
+/*
+ * Unified Tooltip Presentation — Shared Visual Language
+ * ---------------------------------------------------------------------------
+ * Consumes centralized `:root` tokens (`--tooltip-*`, `--z-tooltip`) from
+ * App.css. Overrides UA `[popover]` centering (`inset: auto; margin: 0`) so
+ * viewport coordinates computed via `getBoundingClientRect()` apply cleanly in
+ * the browser Top Layer above `<dialog>` modals and across all browsers.
+ */
+
+.AppTooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: var(--z-tooltip);
+  max-width: 240px;
+  padding: 8px 11px;
+  border-radius: 6px;
+  background-color: var(--tooltip-bg);
+  color: var(--tooltip-ink);
+  border: 1px solid var(--tooltip-border);
+  box-shadow: var(--tooltip-shadow);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: var(--weight-regular);
+  line-height: 1.45;
+  letter-spacing: 0.005em;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+  text-wrap: pretty;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(2px);
+  transition:
+    opacity 85ms ease,
+    transform 85ms ease;
+}
+
+.AppTooltip[data-side='bottom'] {
+  transform: translateY(-2px);
+}
+
+.AppTooltip[data-side='left'] {
+  transform: translateX(2px);
+}
+
+.AppTooltip[data-side='right'] {
+  transform: translateX(-2px);
+}
+
+.AppTooltip[data-state='open'] {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(0, 0);
+  transition:
+    opacity 130ms var(--ease-spring),
+    transform 130ms var(--ease-spring);
+}
+
+@starting-style {
+  .AppTooltip[data-state='open'] {
+    opacity: 0;
+  }
+}
+
+/* Fallback hide when popover API is unavailable */
+.AppTooltip[data-state='closed']:not(:popover-open) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .AppTooltip,
+  .AppTooltip[data-side='bottom'],
+  .AppTooltip[data-side='left'],
+  .AppTooltip[data-side='right'],
+  .AppTooltip[data-state='open'] {
+    transform: none;
+    transition: opacity 75ms ease;
+  }
+}
+
+@media (forced-colors: active) {
+  .AppTooltip {
+    border: 1px solid CanvasText;
+  }
+}
