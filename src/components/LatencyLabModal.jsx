@@ -818,7 +818,7 @@ function LatencyLabModal({
       <div className='LatencyModal-shell'>
         <header className='LatencyModal-header'>
           <h1 id={titleId} className='LatencyModal-title'>
-            Latency Lab — Watch the Internet Work
+            Latency Lab — Measuring Distance in Milliseconds
           </h1>
 
           <button
