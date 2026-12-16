@@ -18,6 +18,12 @@ const MONTH_NAMES = [
   'DECEMBER',
 ];
 
+const CONTACT_HOVER_PREFETCH_DELAY_MS = 140;
+const REDUCED_MOTION_QUERY =
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+
 function PlayIcon() {
   return (
     <svg
@@ -41,10 +47,31 @@ function PoDList({
   podsByYear,
   birthday,
   hydratedCount,
+  dataTelemetry,
 }) {
   const [viewMode, setViewMode] = useState('deck');
   const scrubberRef = useRef(null);
-  const yearButtonRefs = useRef({});
+  const contactPrefetchTimerRef = useRef(null);
+
+  const cancelContactPrefetch = () => {
+    if (contactPrefetchTimerRef.current !== null) {
+      window.clearTimeout(contactPrefetchTimerRef.current);
+      contactPrefetchTimerRef.current = null;
+    }
+  };
+
+  // WHY: Wait 140ms of hover intent on Contact Sheet cards before preloading
+  // full 1800px hero JPEGs so sweeping the cursor across the 3-column grid
+  // never triggers a bandwidth stampede of 10 simultaneous image downloads.
+  const scheduleContactPrefetch = (year) => {
+    cancelContactPrefetch();
+    contactPrefetchTimerRef.current = window.setTimeout(() => {
+      contactPrefetchTimerRef.current = null;
+      onPrefetchYear?.(year);
+    }, CONTACT_HOVER_PREFETCH_DELAY_MS);
+  };
+
+  useEffect(() => cancelContactPrefetch, []);
 
   const availableYears = years.filter(
     (year) => podsByYear[year] !== 'unavailable'
@@ -58,16 +85,22 @@ function PoDList({
       : null;
 
   useEffect(() => {
-    const activeButton = yearButtonRefs.current[selectedYear];
-    if (activeButton && typeof activeButton.scrollIntoView === 'function') {
-      const prefersReduced =
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      activeButton.scrollIntoView({
-        behavior: prefersReduced ? 'auto' : 'smooth',
-        block: 'nearest',
-        inline: 'center',
-        container: 'nearest',
+    const scrubber = scrubberRef.current;
+    const activeButton =
+      selectedYear !== null
+        ? document.getElementById(`year-tab-${selectedYear}`)
+        : null;
+    if (scrubber && activeButton && typeof scrubber.scrollTo === 'function') {
+      // WHY: Scroll only the horizontal scrubber container instead of calling
+      // `element.scrollIntoView()`, which can yank the whole page vertically
+      // toward the docked timeline rail on shorter viewports in Safari/Firefox.
+      const targetLeft =
+        activeButton.offsetLeft -
+        scrubber.clientWidth / 2 +
+        activeButton.clientWidth / 2;
+      scrubber.scrollTo({
+        left: Math.max(0, targetLeft),
+        behavior: REDUCED_MOTION_QUERY?.matches ? 'auto' : 'smooth',
       });
     }
   }, [selectedYear]);
@@ -139,7 +172,7 @@ function PoDList({
     event.preventDefault();
     onPrefetchYear?.(targetYear);
     onSelectYear(targetYear);
-    yearButtonRefs.current[targetYear]?.focus();
+    document.getElementById(`year-tab-${targetYear}`)?.focus();
   };
 
   if (!birthday || years.length === 0) {
@@ -215,149 +248,119 @@ function PoDList({
     );
   };
 
+  const openDeckObservation = (year) => {
+    cancelContactPrefetch();
+    onSelectYear(year);
+    if (viewMode !== 'deck') {
+      setViewMode('deck');
+      window.scrollTo({
+        top: 0,
+        behavior: REDUCED_MOTION_QUERY?.matches ? 'auto' : 'smooth',
+      });
+    }
+  };
+
+  const navPanel = (
+    <div className='PoDList-nav-panel'>
+      <div className='PoDList-toolbar'>
+        <div className='PoDList-readout instrument-badge'>
+          <span className='PoDList-readout-primary'>
+            TIMELINE {positionIndex} / {totalCount}
+          </span>
+          <span className='PoDList-readout-sep' aria-hidden='true'>
+            //
+          </span>
+          <span className='PoDList-readout-date'>
+            {monthLabel} {dayLabel}, {selectedYear}
+          </span>
+          {hydratedCount < years.length && (
+            <span className='PoDList-sync-pill'>
+              HYDRATING {hydratedCount}/{years.length}
+            </span>
+          )}
+        </div>
+
+        <div className='PoDList-toolbar-Right'>
+          <div
+            className='PoDList-view-toggle instrument-badge'
+            role='group'
+            aria-label='Display Mode'
+          >
+            <button
+              type='button'
+              aria-pressed={viewMode === 'deck'}
+              className={`PoDList-view-btn ${
+                viewMode === 'deck' ? 'is-active' : ''
+              }`}
+              onClick={() => setViewMode('deck')}
+            >
+              OBSERVATORY
+            </button>
+            <button
+              type='button'
+              aria-pressed={viewMode === 'grid'}
+              className={`PoDList-view-btn ${
+                viewMode === 'grid' ? 'is-active' : ''
+              }`}
+              onClick={() => setViewMode('grid')}
+            >
+              CONTACT SHEET
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div
+        ref={scrubberRef}
+        className='PoDList-scrubber'
+        role={viewMode === 'deck' ? 'tablist' : 'group'}
+        aria-label='Observation Years'
+        onKeyDown={handleScrubberKeyDown}
+      >
+        {availableYears.map((year, idx) => {
+          const isActiveYear =
+            year === selectedYear ||
+            (currentIndex < 0 && idx === 0);
+          const isSelected = isActiveYear && viewMode === 'deck';
+          const record = podsByYear[year];
+          const isReady = record && typeof record === 'object';
+
+          return (
+            <button
+              key={year}
+              id={`year-tab-${year}`}
+              type='button'
+              role={viewMode === 'deck' ? 'tab' : undefined}
+              aria-selected={viewMode === 'deck' ? isSelected : undefined}
+              aria-pressed={
+                viewMode === 'grid' ? year === selectedYear : undefined
+              }
+              tabIndex={
+                viewMode === 'deck' ? (isSelected ? 0 : -1) : undefined
+              }
+              className={`PoDList-year-key instrument-badge ${
+                isSelected ? 'is-selected' : ''
+              } ${isReady ? 'is-ready' : 'is-pending'}`}
+              onPointerDown={() => onPrefetchYear?.(year)}
+              onFocus={() => onPrefetchYear?.(year)}
+              onClick={() => openDeckObservation(year)}
+            >
+              <span className='PoDList-year-num'>{year}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   return (
     <div className='PoDList'>
       <p className='visually-hidden' aria-live='polite'>
         Showing {monthLabel} {dayLabel}, {selectedYear} — observation{' '}
         {positionIndex} of {totalCount}
       </p>
-      <div className='PoDList-nav-panel'>
-        <div className='PoDList-toolbar'>
-          <div className='PoDList-readout instrument-badge'>
-            <span className='PoDList-readout-primary'>
-              OBSERVATION {positionIndex} / {totalCount}
-            </span>
-            <span className='PoDList-readout-sep' aria-hidden='true'>
-              //
-            </span>
-            <span className='PoDList-readout-date'>
-              {monthLabel} {dayLabel}, {selectedYear}
-            </span>
-            {hydratedCount < years.length && (
-              <span className='PoDList-sync-pill'>
-                HYDRATING {hydratedCount}/{years.length}
-              </span>
-            )}
-          </div>
 
-          <div className='PoDList-toolbar-Right'>
-            <div
-              className='PoDList-view-toggle instrument-badge'
-              role='group'
-              aria-label='Display Mode'
-            >
-              <button
-                type='button'
-                aria-pressed={viewMode === 'deck'}
-                className={`PoDList-view-btn ${
-                  viewMode === 'deck' ? 'is-active' : ''
-                }`}
-                onClick={() => setViewMode('deck')}
-              >
-                OBSERVATORY
-              </button>
-              <button
-                type='button'
-                aria-pressed={viewMode === 'grid'}
-                className={`PoDList-view-btn ${
-                  viewMode === 'grid' ? 'is-active' : ''
-                }`}
-                onClick={() => setViewMode('grid')}
-              >
-                CONTACT SHEET
-              </button>
-            </div>
-
-            {viewMode === 'deck' && (
-              <div className='PoDList-stepper'>
-                <button
-                  type='button'
-                  className='PoDList-step-btn instrument-badge'
-                  disabled={prevYear === null}
-                  onMouseEnter={() => prevYear && onPrefetchYear?.(prevYear)}
-                  onFocus={() => prevYear && onPrefetchYear?.(prevYear)}
-                  onClick={() => prevYear !== null && onSelectYear(prevYear)}
-                  title={
-                    prevYear
-                      ? `Newer observation (${prevYear}) - Left Arrow`
-                      : 'At newest observation'
-                  }
-                >
-                  <span>← {prevYear || 'NEWER'}</span>
-                </button>
-                <button
-                  type='button'
-                  className='PoDList-step-btn instrument-badge'
-                  disabled={nextYear === null}
-                  onMouseEnter={() => nextYear && onPrefetchYear?.(nextYear)}
-                  onFocus={() => nextYear && onPrefetchYear?.(nextYear)}
-                  onClick={() => nextYear !== null && onSelectYear(nextYear)}
-                  title={
-                    nextYear
-                      ? `Older observation (${nextYear}) - Right Arrow`
-                      : 'At oldest observation'
-                  }
-                >
-                  <span>{nextYear || 'OLDER'} →</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div
-          ref={scrubberRef}
-          className='PoDList-scrubber'
-          role={viewMode === 'deck' ? 'tablist' : 'group'}
-          aria-label='Observation Years'
-          onKeyDown={handleScrubberKeyDown}
-        >
-          {availableYears.map((year, idx) => {
-            const isActiveYear =
-              year === selectedYear ||
-              (currentIndex < 0 && idx === 0);
-            const isSelected = isActiveYear && viewMode === 'deck';
-            const record = podsByYear[year];
-            const isReady = record && typeof record === 'object';
-
-            return (
-              <button
-                key={year}
-                id={`year-tab-${year}`}
-                ref={(el) => {
-                  yearButtonRefs.current[year] = el;
-                }}
-                type='button'
-                role={viewMode === 'deck' ? 'tab' : undefined}
-                aria-selected={viewMode === 'deck' ? isSelected : undefined}
-                aria-pressed={
-                  viewMode === 'grid' ? year === selectedYear : undefined
-                }
-                tabIndex={
-                  viewMode === 'deck' ? (isSelected ? 0 : -1) : undefined
-                }
-                className={`PoDList-year-key instrument-badge ${
-                  isSelected ? 'is-selected' : ''
-                } ${isReady ? 'is-ready' : 'is-pending'}`}
-                onMouseEnter={() => onPrefetchYear?.(year)}
-                onFocus={() => onPrefetchYear?.(year)}
-                onClick={() => {
-                  onSelectYear(year);
-                  if (viewMode !== 'deck') {
-                    setViewMode('deck');
-                  }
-                }}
-              >
-                <span className='PoDList-year-num'>{year}</span>
-                <span
-                  className='PoDList-year-dot'
-                  aria-hidden='true'
-                />
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {navPanel}
 
       {viewMode === 'deck' ? (
         <div
@@ -384,6 +387,7 @@ function PoDList({
             nextYear={nextYear}
             onSelectYear={onSelectYear}
             onPrefetchYear={onPrefetchYear}
+            dataTelemetry={dataTelemetry}
           />
         </div>
       ) : (
@@ -399,12 +403,12 @@ function PoDList({
                 className={`PoDList-contact-card ${
                   year === selectedYear ? 'is-selected' : ''
                 }`}
-                onMouseEnter={() => onPrefetchYear?.(year)}
-                onFocus={() => onPrefetchYear?.(year)}
-                onClick={() => {
-                  onSelectYear(year);
-                  setViewMode('deck');
-                }}
+                onPointerEnter={() => scheduleContactPrefetch(year)}
+                onPointerLeave={cancelContactPrefetch}
+                onPointerDown={() => onPrefetchYear?.(year)}
+                onFocus={() => scheduleContactPrefetch(year)}
+                onBlur={cancelContactPrefetch}
+                onClick={() => openDeckObservation(year)}
               >
                 <div className='PoDList-contact-media'>
                   {renderContactMedia(record, isReady)}

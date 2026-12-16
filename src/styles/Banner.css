@@ -1,29 +1,24 @@
+/*
+ * Unified Observatory Header & Precision Control Rail
+ * ---------------------------------------------------------------------------
+ * Compresses the observatory title, date dials, Latency Lab trigger, and theme
+ * toggle onto a single centered 36px rail so the timeline scrubber and full
+ * NASA photograph sit cleanly above the fold.
+ */
+
 .Banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  padding-bottom: 1rem;
-  border-bottom: 1px solid var(--border-hairline);
+  gap: 0.65rem 1rem;
 }
 
 .Banner-identity {
   display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.Banner-eyebrow {
-  display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: var(--weight-medium);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-secondary);
+  gap: 0.52rem;
+  min-width: 0;
 }
 
 .Banner-signal-dot {
@@ -37,34 +32,90 @@
 .Banner-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+  font-size: clamp(1.03rem, 1.36vw, 1.22rem);
   font-weight: var(--weight-semibold);
-  letter-spacing: -0.025em;
-  line-height: 1.15;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
   color: var(--ink-primary);
+}
+
+.Banner-subtitle {
+  font-weight: var(--weight-regular);
+  color: var(--ink-secondary);
+}
+
+.Banner-deck-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.75rem;
+}
+
+.Banner-divider {
+  width: 1px;
+  height: 22px;
+  background-color: var(--border-strong);
+  flex-shrink: 0;
 }
 
 .Banner-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.5rem;
+}
+
+.Banner-lab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  height: 36px;
+  line-height: 1;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  color: var(--ink-primary);
+  background-color: var(--accent-subtle);
+  border: 1px solid color-mix(in oklch, var(--accent-primary) 34%, transparent);
+  padding: 0 0.68rem;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+  transition:
+    background-color 150ms var(--ease-spring),
+    border-color 150ms var(--ease-spring),
+    transform 150ms var(--ease-spring);
+}
+
+.Banner-lab-btn:hover {
+  border-color: var(--accent-primary);
+}
+
+.Banner-lab-btn:active {
+  transform: translateY(1px);
+}
+
+.Banner-lab-icon {
+  color: var(--accent-primary);
+  flex-shrink: 0;
 }
 
 .Banner-theme-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: var(--weight-medium);
-  letter-spacing: 0.06em;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   color: var(--ink-primary);
   background-color: var(--bg-recessed);
   border: 1px solid var(--border-strong);
-  padding: 0.4rem 0.75rem;
   border-radius: 6px;
   cursor: pointer;
   touch-action: manipulation;
+  flex-shrink: 0;
   transition:
     background-color 150ms var(--ease-spring),
     border-color 150ms var(--ease-spring),
@@ -79,19 +130,27 @@
   transform: translateY(1px);
 }
 
+.Banner-theme-icon {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .Banner-divider {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .Banner-lab-btn,
   .Banner-theme-toggle {
     transition:
       background-color 150ms ease,
       border-color 150ms ease;
   }
 
+  .Banner-lab-btn:active,
   .Banner-theme-toggle:active {
     transform: none;
   }
-}
-
-.Banner-theme-icon {
-  color: var(--accent-primary);
-  flex-shrink: 0;
 }

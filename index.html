@@ -4,26 +4,29 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Explore 31 years of NASA Astronomy Pictures of the Day on any calendar date and race Local Storage, Cloudflare Edge, and NASA Origin live in the Latency Lab."
+    />
+    <meta
+      property="og:title"
+      content="NASA Astronomy Picture of the Day — Chronological Observatory"
+    />
+    <meta
+      property="og:description"
+      content="Explore 31 years of NASA Astronomy Pictures of the Day on any calendar date and race Local Storage, Cloudflare Edge, and NASA Origin live in the Latency Lab."
+    />
+    <meta property="og:type" content="website" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="preconnect" href="https://science.nasa.gov" crossorigin />
+    <link rel="preconnect" href="https://apod-data.thomasmeyer.space" crossorigin />
     <link rel="preconnect" href="https://assets.science.nasa.gov" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,100..900&family=JetBrains+Mono:wght@100..800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300..700&family=JetBrains+Mono:wght@300..700&family=Source+Serif+4:opsz,wght@8..60,300..700&display=swap"
       rel="stylesheet"
     />
-    <script>
-      try {
-        var t = localStorage.getItem('nasa-apod-theme');
-        document.documentElement.setAttribute(
-          'data-theme',
-          t === 'light' || t === 'dark' ? t : 'dark'
-        );
-      } catch (e) {
-        document.documentElement.setAttribute('data-theme', 'dark');
-      }
-    </script>
-    <title>NASA Picture of the Day Generator</title>
+    <script src="/theme-init.js"></script>
+    <title>NASA Astronomy Picture of the Day — Chronological Observatory</title>
   </head>
   <body>
     <div id="root"></div>

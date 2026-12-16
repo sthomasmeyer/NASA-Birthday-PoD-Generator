@@ -1,12 +1,37 @@
 import React from 'react';
 import '../styles/Banner.css';
 
+function WaypointsLabIcon() {
+  return (
+    <svg
+      className='Banner-lab-icon'
+      width='14'
+      height='14'
+      viewBox='0 0 24 24'
+      fill='none'
+      stroke='currentColor'
+      strokeWidth='2'
+      strokeLinecap='round'
+      strokeLinejoin='round'
+      aria-hidden='true'
+    >
+      <circle cx='12' cy='4.5' r='2.5' />
+      <path d='m10.2 6.3-3.9 3.9' />
+      <circle cx='4.5' cy='12' r='2.5' />
+      <path d='M7 12h10' />
+      <circle cx='19.5' cy='12' r='2.5' />
+      <path d='m13.8 17.7 3.9-3.9' />
+      <circle cx='12' cy='19.5' r='2.5' />
+    </svg>
+  );
+}
+
 function SunIcon() {
   return (
     <svg
       className='Banner-theme-icon'
-      width='14'
-      height='14'
+      width='15'
+      height='15'
       viewBox='0 0 24 24'
       fill='none'
       stroke='currentColor'
@@ -32,8 +57,8 @@ function MoonIcon() {
   return (
     <svg
       className='Banner-theme-icon'
-      width='14'
-      height='14'
+      width='15'
+      height='15'
       viewBox='0 0 24 24'
       fill='none'
       stroke='currentColor'
@@ -47,29 +72,50 @@ function MoonIcon() {
   );
 }
 
-const Banner = ({ theme, onToggleTheme }) => {
+const Banner = ({
+  theme,
+  onToggleTheme,
+  onOpenLatencyLab,
+  onPreloadLatencyLab,
+  dateControls,
+}) => {
   return (
     <header className='Banner'>
       <div className='Banner-identity'>
-        <div className='Banner-eyebrow instrument-badge'>
-          <span className='Banner-signal-dot' aria-hidden='true' />
-          <span>NASA // APOD CHRONOLOGICAL OBSERVATORY</span>
-        </div>
-        <h1 className='Banner-title'>Astronomy Picture of the Day</h1>
+        <span className='Banner-signal-dot' aria-hidden='true' />
+        <h1 className='Banner-title'>
+          NASA Astronomy Picture of the Day
+          <span className='Banner-subtitle'>: A Chronological Observatory</span>
+        </h1>
       </div>
 
-      <div className='Banner-controls'>
-        <button
-          type='button'
-          className='Banner-theme-toggle instrument-badge'
-          onClick={onToggleTheme}
-          aria-pressed={theme === 'dark'}
-          aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
-          title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
-        >
-          {theme === 'dark' ? <MoonIcon /> : <SunIcon />}
-          <span>{theme === 'dark' ? 'DARK' : 'LIGHT'}</span>
-        </button>
+      <div className='Banner-deck-right'>
+        {dateControls}
+
+        {dateControls && <span className='Banner-divider' aria-hidden='true' />}
+
+        <div className='Banner-controls'>
+          <button
+            type='button'
+            className='Banner-lab-btn instrument-badge'
+            onPointerEnter={onPreloadLatencyLab}
+            onFocus={onPreloadLatencyLab}
+            onClick={onOpenLatencyLab}
+          >
+            <WaypointsLabIcon />
+            <span>LATENCY LAB</span>
+          </button>
+
+          <button
+            type='button'
+            className='Banner-theme-toggle'
+            onClick={onToggleTheme}
+            aria-pressed={theme === 'dark'}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+          >
+            {theme === 'dark' ? <MoonIcon /> : <SunIcon />}
+          </button>
+        </div>
       </div>
     </header>
   );

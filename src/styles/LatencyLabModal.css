@@ -1,0 +1,706 @@
+/*
+ * Latency Lab Modal Styling — Precision Anodized Solid Surface
+ * ---------------------------------------------------------------------------
+ * Solid, high-contrast native top-layer <dialog> with explicit scroll
+ * containment (`overscroll-behavior: contain` on modal & ::backdrop), a
+ * non-shrinking opaque shell, and equal-column 3-lane CSS Grid locks.
+ * Consumes shared `--source-*` chromatic identity tokens from App.css.
+ */
+
+.LatencyModal {
+  width: min(1240px, calc(100vw - 2rem));
+  max-width: none;
+  max-height: min(92dvh, 900px);
+  margin: auto;
+  padding: 0;
+  color: var(--ink-primary);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-top-color: var(--specular-top);
+  border-radius: 14px;
+  box-shadow: 0 28px 70px -14px oklch(6% 0.015 260 / 0.72);
+  overflow: auto;
+}
+
+.LatencyModal:modal {
+  overscroll-behavior: contain;
+}
+
+.LatencyModal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.LatencyModal::backdrop {
+  background-color: oklch(9% 0.012 260 / 0.78);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* WHY: `flex: 0 0 auto` + explicit opaque background prevents the shell from
+   shrinking shorter than its children when the modal scrolls on laptop viewports,
+   guaranteeing the footer never spills onto the backdrop. */
+.LatencyModal-shell {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: clamp(1rem, 2vw, 1.45rem);
+  background-color: var(--bg-surface);
+}
+
+.LatencyModal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.LatencyModal-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.25rem, 2vw, 1.55rem);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--ink-primary);
+}
+
+.LatencyModal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--ink-secondary);
+  background-color: var(--bg-recessed);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  cursor: pointer;
+  touch-action: manipulation;
+  flex-shrink: 0;
+  transition:
+    color 140ms var(--ease-spring),
+    border-color 140ms var(--ease-spring);
+}
+
+.LatencyModal-close:hover {
+  color: var(--ink-primary);
+  border-color: var(--accent-primary);
+}
+
+.LatencyModal-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.LatencyModal-glossary {
+  padding: 0.65rem 0.9rem;
+  background-color: var(--bg-recessed);
+  border: 1px solid var(--border-hairline);
+  border-left: 2px solid var(--accent-primary);
+  border-radius: 8px;
+}
+
+.LatencyGlossary-entry {
+  margin: 0;
+  font-family: var(--font-prose);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  text-wrap: pretty;
+}
+
+.LatencyGlossary-term {
+  font-family: var(--font-display);
+  font-style: normal;
+  font-size: 1rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.015em;
+  color: var(--ink-primary);
+}
+
+.LatencyGlossary-pos {
+  font-family: var(--font-display);
+  font-style: normal;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.LatencyGlossary-dash {
+  color: var(--accent-primary);
+}
+
+.LatencyModal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+}
+
+.LatencyModal-date-group,
+.LatencyModal-run-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.LatencyModal-select {
+  appearance: none;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  color: var(--ink-primary);
+  background-color: var(--bg-recessed);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 0 1.75rem 0 0.62rem;
+  height: 36px;
+  cursor: pointer;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-secondary) 50%),
+    linear-gradient(135deg, var(--ink-secondary) 50%, transparent 50%);
+  background-position:
+    calc(100% - 12px) 50%,
+    calc(100% - 7px) 50%;
+  background-size:
+    5px 5px,
+    5px 5px;
+  background-repeat: no-repeat;
+}
+
+.LatencyModal-select:hover {
+  border-color: var(--accent-primary);
+}
+
+.LatencyModal-select--day {
+  min-width: 66px;
+}
+
+.LatencyModal-select--year {
+  min-width: 80px;
+}
+
+.LatencyModal-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 36px;
+  line-height: 1;
+  padding: 0 0.8rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  border-radius: 7px;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+  transition:
+    background-color 140ms var(--ease-spring),
+    border-color 140ms var(--ease-spring),
+    color 140ms var(--ease-spring),
+    transform 140ms var(--ease-spring);
+}
+
+.LatencyModal-btn:active {
+  transform: translateY(1px);
+}
+
+.LatencyModal-btn--primary {
+  background-color: var(--accent-primary);
+  color: oklch(98.5% 0.004 250);
+  border: 1px solid var(--accent-primary);
+}
+
+.LatencyModal-btn--primary:hover {
+  background-color: var(--accent-hover);
+}
+
+.LatencyModal-btn--secondary {
+  background-color: var(--bg-recessed);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+}
+
+.LatencyModal-btn--secondary:hover {
+  border-color: var(--accent-primary);
+}
+
+.LatencyModal-btn--subtle {
+  background-color: var(--accent-subtle);
+  color: var(--accent-primary);
+  border: 1px solid oklch(68% 0.18 258 / 0.34);
+}
+
+.LatencyModal-btn--subtle:hover {
+  border-color: var(--accent-primary);
+}
+
+.LatencyModal-btn--ghost {
+  background-color: var(--bg-recessed);
+  color: var(--ink-secondary);
+  border: 1px solid var(--border-hairline);
+}
+
+.LatencyModal-btn--ghost:hover {
+  color: var(--ink-primary);
+  border-color: var(--border-strong);
+}
+
+.LatencyModal-sync-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  padding: 0.55rem 0.75rem;
+  background-color: var(--bg-recessed);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.LatencyModal-sync-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.05em;
+  color: var(--ink-primary);
+}
+
+.LatencyModal-sync-track {
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--border-hairline);
+  overflow: hidden;
+}
+
+.LatencyModal-sync-fill {
+  width: 100%;
+  height: 100%;
+  background-color: var(--accent-primary);
+  transform-origin: left center;
+  transition: transform 160ms var(--ease-spring);
+}
+
+/* Equal-column 3-lane race grid */
+.LatencyModal-arena {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.LatencyLane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  background-color: var(--bg-recessed);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 0.85rem;
+  min-width: 0;
+}
+
+.LatencyLane--local {
+  border-color: var(--source-local-border);
+  box-shadow: var(--source-local-glow);
+}
+
+.LatencyLane--edge {
+  border-color: var(--source-edge-border);
+  box-shadow: var(--source-edge-glow);
+}
+
+.LatencyLane--origin {
+  border-color: var(--source-origin-border);
+  box-shadow: var(--source-origin-glow);
+}
+
+.LatencyLane-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.LatencyLane-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.LatencyLane-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.LatencyLane-icon--local {
+  color: var(--source-local-ink);
+  background-color: var(--source-local-bg);
+}
+
+.LatencyLane-icon--edge {
+  color: var(--source-edge-ink);
+  background-color: var(--source-edge-bg);
+}
+
+.LatencyLane-icon--origin {
+  color: var(--source-origin-ink);
+  background-color: var(--source-origin-bg);
+}
+
+.LatencyLane-name {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.05em;
+  color: var(--ink-primary);
+}
+
+.LatencyLane-sub {
+  margin: 0.1rem 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.05em;
+  color: var(--ink-secondary);
+}
+
+.LatencyLane-sub--hint {
+  display: inline-block;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  text-align: left;
+  text-decoration: underline dotted var(--border-strong);
+  text-underline-offset: 3px;
+  cursor: help;
+  touch-action: manipulation;
+  transition: color 140ms var(--ease-spring);
+}
+
+.LatencyLane-sub--hint:hover {
+  color: var(--ink-primary);
+}
+
+.LatencyLane-pill {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  padding: 0.18rem 0.48rem;
+  border-radius: 999px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--ink-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.LatencyLane-pill--pending {
+  color: var(--ink-secondary);
+  border-color: var(--border-hairline);
+}
+
+.LatencyLane-clock-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  padding: 0.65rem 0.75rem;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+}
+
+.LatencyLane-clock {
+  font-family: var(--font-mono);
+  font-size: 1.55rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+  color: var(--ink-primary);
+}
+
+.LatencyLane-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.05em;
+  color: var(--ink-secondary);
+}
+
+/* Live metadata + astronomer description feed */
+.LatencyLane-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  height: 240px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+  scrollbar-width: thin;
+}
+
+.LatencyLane-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.65rem;
+  height: 100%;
+  padding: 0.85rem;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+}
+
+.LatencyLane-empty p {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.LatencyLane-empty strong {
+  color: var(--ink-primary);
+}
+
+.LatencyFeed-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  padding: 0.68rem 0.78rem;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+}
+
+.LatencyFeed-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.05em;
+}
+
+.LatencyFeed-year {
+  font-weight: var(--weight-semibold);
+  color: var(--ink-primary);
+}
+
+.LatencyLane--local .LatencyFeed-year {
+  color: var(--source-local-ink);
+}
+
+.LatencyLane--edge .LatencyFeed-year {
+  color: var(--source-edge-ink);
+}
+
+.LatencyLane--origin .LatencyFeed-year {
+  color: var(--source-origin-ink);
+}
+
+.LatencyFeed-time {
+  color: var(--ink-secondary);
+}
+
+.LatencyFeed-time--origin {
+  color: var(--source-origin-ink);
+  font-weight: var(--weight-semibold);
+}
+
+.LatencyFeed-title {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
+  line-height: 1.28;
+  color: var(--ink-primary);
+}
+
+.LatencyFeed-prose {
+  margin: 0;
+  font-size: 0.81rem;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  text-wrap: pretty;
+}
+
+/* Compact human-perception speed legend bar */
+.LatencyModal-footer {
+  display: flex;
+  align-items: center;
+  padding: 0.65rem 0.9rem;
+  background-color: var(--bg-recessed);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+}
+
+.LatencyModal-scale {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.55rem;
+}
+
+.LatencyModal-scale-chip {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.05em;
+  color: var(--ink-secondary);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 5px;
+  padding: 0.18rem 0.48rem;
+}
+
+/* Native <details> Q&A disclosures */
+.LatencyModal-qa-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.2rem;
+}
+
+.LatencyModal-qa-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.LatencyQA {
+  background-color: var(--bg-recessed);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  transition: border-color 140ms var(--ease-spring);
+}
+
+.LatencyQA:hover,
+.LatencyQA[open] {
+  border-color: var(--border-strong);
+}
+
+.LatencyQA-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.52rem 0.8rem;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  border-radius: 7px;
+}
+
+.LatencyQA-summary::-webkit-details-marker {
+  display: none;
+}
+
+.LatencyQA-chevron {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+  transition: transform 150ms var(--ease-spring);
+}
+
+.LatencyQA[open] > .LatencyQA-summary .LatencyQA-chevron {
+  transform: rotate(90deg);
+}
+
+.LatencyQA-tag {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.05em;
+  padding: 0.1rem 0.36rem;
+  border-radius: 4px;
+  background-color: var(--accent-subtle);
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.LatencyQA-question {
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+  font-weight: var(--weight-medium);
+  color: var(--ink-primary);
+  line-height: 1.35;
+}
+
+.LatencyQA-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.1rem 0.9rem 0.8rem 2.3rem;
+  font-family: var(--font-prose);
+  font-size: 0.84rem;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+  text-wrap: pretty;
+}
+
+.LatencyQA-answer p {
+  margin: 0;
+}
+
+.LatencyQA-answer strong {
+  color: var(--ink-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.LatencyQA-answer code {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  padding: 0.08rem 0.32rem;
+  border-radius: 4px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-primary);
+}
+
+@media (max-width: 980px) {
+  .LatencyModal-arena {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .LatencyLane-feed {
+    height: 190px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .LatencyModal-btn,
+  .LatencyModal-close,
+  .LatencyModal-sync-fill,
+  .LatencyQA,
+  .LatencyQA-chevron {
+    transition: none;
+  }
+
+  .LatencyModal-btn:active {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .LatencyModal {
+    border: 2px solid CanvasText;
+  }
+}

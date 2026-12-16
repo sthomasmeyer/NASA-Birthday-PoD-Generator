@@ -1,20 +1,20 @@
 .PoDList {
   display: flex;
   flex-direction: column;
-  gap: clamp(1rem, 2vw, 1.5rem);
+  gap: 0.7rem;
   width: 100%;
 }
 
 .PoDList-nav-panel {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: 0.45rem;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-top-color: var(--specular-top);
   box-shadow: var(--shadow-surface);
   border-radius: 12px;
-  padding: 0.9rem 1.15rem;
+  padding: 0.55rem 0.9rem 0.5rem;
 }
 
 .PoDList-toolbar {
@@ -64,13 +64,15 @@
 .PoDList-view-toggle {
   display: inline-grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
   background-color: var(--bg-recessed);
   border: 1px solid var(--border-hairline);
   border-radius: 7px;
-  padding: 2px;
+  padding: 3px;
 }
 
 .PoDList-view-btn {
+  position: relative;
   font-family: var(--font-mono);
   font-size: 0.68rem;
   font-weight: var(--weight-medium);
@@ -90,6 +92,14 @@
     color 140ms var(--ease-spring);
 }
 
+/* WHY: Lift focused segmented controls above later DOM siblings so an active
+   right-hand button's opaque surface never paints over the left button's
+   focus outline; 1px offset + 2px stroke fits cleanly inside the 3px track. */
+.PoDList-view-btn:focus-visible {
+  z-index: 1;
+  outline-offset: 1px;
+}
+
 .PoDList-view-btn.is-active {
   background-color: var(--bg-surface);
   color: var(--ink-primary);
@@ -97,65 +107,31 @@
   box-shadow: 0 1px 2px oklch(0% 0 0 / 0.08);
 }
 
-.PoDList-stepper {
-  display: inline-grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.45rem;
-}
-
-.PoDList-step-btn {
-  min-width: 102px;
-  padding: 0.42rem 0.75rem;
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  font-weight: var(--weight-medium);
-  letter-spacing: 0.05em;
-  color: var(--ink-primary);
-  background-color: var(--bg-recessed);
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  cursor: pointer;
-  touch-action: manipulation;
-  text-align: center;
-  transition:
-    border-color 140ms var(--ease-spring),
-    transform 140ms var(--ease-spring),
-    opacity 140ms var(--ease-spring);
-}
-
-.PoDList-step-btn:hover:not(:disabled) {
-  border-color: var(--accent-primary);
-}
-
-.PoDList-step-btn:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
-.PoDList-step-btn:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
-}
-
+/* WHY: `:focus-visible` paints a 2px outline with 2px offset (4px total bleed).
+   Because `overflow-x: auto` forces `overflow-y: auto` per the CSS Overflow
+   spec, reserve 5px of inner padding (offset horizontally by `-5px` inline
+   margin) so the top, first-chip left, and last-chip right focus outlines are
+   never clipped by the scroll container. */
 .PoDList-scrubber {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 0.38rem;
+  gap: 0.35rem;
   overflow-x: auto;
-  padding: 0.25rem 0.1rem 0.35rem;
+  padding: 5px 5px 6px;
+  margin-inline: -5px;
   scrollbar-width: thin;
 }
 
 .PoDList-year-key {
   position: relative;
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.22rem;
-  min-width: 56px;
-  padding: 0.42rem 0.55rem 0.35rem;
+  min-width: 52px;
+  padding: 0.34rem 0.55rem;
   font-family: var(--font-mono);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: var(--weight-medium);
   letter-spacing: 0.03em;
   color: var(--ink-secondary);
@@ -177,32 +153,16 @@
   border-color: var(--border-strong);
 }
 
+.PoDList-year-key:focus-visible {
+  z-index: 1;
+}
+
 .PoDList-year-key.is-selected {
   color: var(--keycap-ink);
   background-color: var(--keycap-bg);
   border-color: var(--keycap-bg);
   border-bottom: 2px solid var(--accent-primary);
   font-weight: var(--weight-semibold);
-}
-
-.PoDList-year-dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background-color: var(--ink-muted);
-  opacity: 0.35;
-  transition:
-    background-color 140ms var(--ease-spring),
-    opacity 140ms var(--ease-spring);
-}
-
-.PoDList-year-key.is-ready .PoDList-year-dot {
-  opacity: 0.75;
-}
-
-.PoDList-year-key.is-selected .PoDList-year-dot {
-  background-color: var(--accent-primary);
-  opacity: 1;
 }
 
 .PoDList-contact-grid {
@@ -349,7 +309,7 @@
 .PoDList-contact-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 0.98rem;
+  font-size: 1.03rem;
   font-weight: var(--weight-semibold);
   letter-spacing: -0.015em;
   line-height: 1.3;
@@ -373,7 +333,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .PoDList-step-btn,
   .PoDList-year-key,
   .PoDList-contact-card,
   .PoDList-contact-play {
@@ -384,7 +343,6 @@
       opacity 150ms ease;
   }
 
-  .PoDList-step-btn:active:not(:disabled),
   .PoDList-contact-card:hover {
     transform: none;
   }

@@ -1,53 +1,244 @@
 /*
- * NASA APOD Data Layer: science.nasa.gov WordPress REST Adapter
+ * NASA APOD Data Layer: Multi-Tier Retrieval & Honest Wire Telemetry
  * ---------------------------------------------------------------------------
- * Queries NASA's keyless `apod-basic/{YYMMDD}` endpoint with a two-tier
- * (Map + sessionStorage) cache, ref-counted AbortController deduplication,
- * calibrated CDN sizing, and explicit America/New_York calendar boundaries.
+ * Exposes Local (IndexedDB/RAM), Cloudflare R2 Edge CDN (`v1/dates/` and
+ * `v1/shards/`), and NASA WordPress Origin behind one normalized schema.
+ * Captures network-stack timings via PerformanceObserver and attaches explicit
+ * byte provenance (`wire` vs `decoded`) so CORS-hidden sizes are never faked.
  */
+
+import {
+  clearLocalArchive,
+  formatIsoDate,
+  formatShardId,
+  getLocalDate,
+  getLocalShard,
+  putLocalDate,
+  putLocalShard,
+} from './localArchive.js';
+
+export const EDGE_DATA_BASE = 'https://apod-data.thomasmeyer.space';
+export const EDGE_ARCHIVE_NDJSON_URL = `${EDGE_DATA_BASE}/v1/archive-shards.ndjson`;
+export const ORIGIN_WAVE_SIZE = 8;
 
 const APOD_API_BASE = 'https://science.nasa.gov/wp-json/wp/v2/apod-basic';
 const PLACEHOLDER_THUMB_FRAGMENT = 'news-thumbnail.png';
+const AEM_RENDITION_FRAGMENT = '/jcr:content/renditions/';
 const DYNAMIC_IMAGE_HOST = 'assets.science.nasa.gov/dynamicimage/';
-const SESSION_CACHE_KEY = 'nasa-apod-cache-v1';
 const APOD_TIMEZONE = 'America/New_York';
+const MAX_TIMING_REGISTRY = 400;
+const MAX_MEMORY_RECORDS = 512;
+const MAX_PRELOADED_IMAGES = 256;
+
+// WHY: Hoist ICU DateTimeFormat and TextEncoder once at module load instead of
+// reallocating them inside React render paths or per-fetch telemetry callbacks.
+const APOD_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: APOD_TIMEZONE,
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+});
+const SHARED_TEXT_ENCODER =
+  typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
+function isUnusableImageUrl(url) {
+  if (!url) return true;
+  const lower = url.toLowerCase();
+  return (
+    lower.includes(PLACEHOLDER_THUMB_FRAGMENT) ||
+    lower.includes(AEM_RENDITION_FRAGMENT)
+  );
+}
+
+// WHY: NASA's Adobe Experience Manager (AEM) CMS occasionally exports a 48x48
+// `cq5dam.thumbnail` rendition path into `hdurl` / `<img src>` instead of the
+// full asset. Promoting `/content/dam/<path>/jcr:content/renditions/...` to
+// `/dynamicimage/assets/<path>` recovers the full-resolution master asset.
+function promoteAemRenditionUrl(url) {
+  if (!url) return null;
+  const match = url.match(
+    /^https?:\/\/assets\.science\.nasa\.gov\/content\/dam\/(.+?)\/jcr:content\/renditions\/.+$/i
+  );
+  return match
+    ? `https://assets.science.nasa.gov/dynamicimage/assets/${match[1]}`
+    : null;
+}
+
+// WHY: Older IndexedDB caches or pre-TTL Edge copies may still hold AEM 48x48
+// `cq5dam.thumbnail` URLs for 6 Sept–Nov 2026 entries. Upgrading at the read
+// boundary keeps happy-path reads zero-allocation while fixing stale caches
+// immediately without forcing users to clear local storage.
+export function repairCachedRecordUrls(record) {
+  if (!record || !record.imageUrl || !isUnusableImageUrl(record.imageUrl)) {
+    return record;
+  }
+  const masterUrl =
+    (!isUnusableImageUrl(record.hdImageUrl) ? record.hdImageUrl : null) ||
+    promoteAemRenditionUrl(record.imageUrl);
+  if (!masterUrl) return record;
+  return {
+    ...record,
+    imageUrl: buildSizedImageUrl(masterUrl, 1800),
+    thumbUrl: buildSizedImageUrl(masterUrl, 640),
+    posterUrl: buildSizedImageUrl(masterUrl, 1600),
+    hdImageUrl: masterUrl,
+  };
+}
 
 const memoryCache = new Map();
 const inFlightRequests = new Map();
 const preloadedImageUrls = new Set();
+const resourceTimingByUrl = new Map();
 
-function hydrateCacheFromSession() {
-  if (typeof window === 'undefined') return;
+// WHY: The default browser Resource Timing buffer caps at 250 entries and drops
+// new entries silently once full. Observing entries into a bounded Map keeps
+// network-stack timings accurate across long sessions.
+if (typeof PerformanceObserver !== 'undefined') {
   try {
-    const raw = sessionStorage.getItem(SESSION_CACHE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      for (const [slug, value] of Object.entries(parsed)) {
-        memoryCache.set(slug, value);
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (!entry?.name) continue;
+        if (resourceTimingByUrl.size >= MAX_TIMING_REGISTRY) {
+          const oldestKey = resourceTimingByUrl.keys().next().value;
+          if (oldestKey) resourceTimingByUrl.delete(oldestKey);
+        }
+        resourceTimingByUrl.set(entry.name, entry);
       }
-    }
+    });
+    observer.observe({ type: 'resource', buffered: true });
   } catch {
-    // Ignore storage access or quota errors in restricted browsing contexts.
+    // Fallback to performance.getEntriesByName when buffered resource observer is unsupported.
   }
 }
 
-let persistTimeoutId = null;
-
-function scheduleSessionCachePersist() {
-  if (typeof window === 'undefined' || persistTimeoutId !== null) return;
-  persistTimeoutId = window.setTimeout(() => {
-    persistTimeoutId = null;
+export function clearPerformanceTimingBuffer() {
+  resourceTimingByUrl.clear();
+  if (
+    typeof performance !== 'undefined' &&
+    typeof performance.clearResourceTimings === 'function'
+  ) {
     try {
-      const serialized = Object.fromEntries(memoryCache.entries());
-      sessionStorage.setItem(SESSION_CACHE_KEY, JSON.stringify(serialized));
+      performance.clearResourceTimings();
     } catch {
-      // Ignore quota exceeded errors; in-memory Map remains authoritative.
+      // Ignore in restricted contexts.
     }
-  }, 250);
+  }
 }
 
-hydrateCacheFromSession();
+function readLatestResourceTiming(url, minStartMs = 0) {
+  const observed = resourceTimingByUrl.get(url);
+  if (observed && observed.startTime >= minStartMs - 2) {
+    return observed;
+  }
+
+  if (
+    typeof performance !== 'undefined' &&
+    typeof performance.getEntriesByName === 'function'
+  ) {
+    const entries = performance.getEntriesByName(url, 'resource');
+    if (entries && entries.length > 0) {
+      const last = entries[entries.length - 1];
+      if (last.startTime >= minStartMs - 2) {
+        return last;
+      }
+    }
+  }
+  return null;
+}
+
+// WHY: Per the W3C Resource Timing model (notably in WebKit/Safari), the
+// browser queues a task to append the entry after `response.text()` resolves.
+// Yielding one macrotask only when the synchronous read misses avoids false
+// `decoded (wire hidden)` / `ttfb: null` fallbacks without slowing happy paths.
+async function resolveResourceTiming(url, minStartMs = 0) {
+  const immediate = readLatestResourceTiming(url, minStartMs);
+  if (immediate) return immediate;
+  if (typeof setTimeout === 'undefined') return null;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return readLatestResourceTiming(url, minStartMs);
+}
+
+export function readImageResourceDuration(url) {
+  if (!url) return null;
+  const entry = readLatestResourceTiming(url, 0);
+  if (!entry) return null;
+  const duration =
+    entry.responseEnd > entry.startTime
+      ? entry.responseEnd - entry.startTime
+      : entry.duration;
+  return Number.isFinite(duration) && duration > 0 ? duration : null;
+}
+
+function measureByteProvenance(timing, rawText = null) {
+  if (timing && timing.transferSize === 0 && timing.decodedBodySize > 0) {
+    return {
+      value: 0,
+      kind: 'cache',
+      decodedBytes: timing.decodedBodySize,
+    };
+  }
+  if (timing && timing.transferSize > 0) {
+    return {
+      value: timing.transferSize,
+      kind: 'wire',
+      decodedBytes: timing.decodedBodySize || 0,
+    };
+  }
+  if (timing && timing.encodedBodySize > 0) {
+    return {
+      value: timing.encodedBodySize,
+      kind: 'wire',
+      decodedBytes: timing.decodedBodySize || 0,
+    };
+  }
+  const decodedBytes =
+    rawText && SHARED_TEXT_ENCODER
+      ? SHARED_TEXT_ENCODER.encode(rawText).byteLength
+      : 0;
+  return {
+    value: decodedBytes,
+    kind: decodedBytes > 0 ? 'decoded' : 'unknown',
+    decodedBytes,
+  };
+}
+
+function extractCloudflarePop(cfRay) {
+  if (!cfRay || typeof cfRay !== 'string') return null;
+  const parts = cfRay.split('-');
+  return parts.length > 1 ? parts[parts.length - 1].toUpperCase() : null;
+}
+
+async function readEdgeTelemetry(response, url, rawText, startMs, fallbackElapsedMs) {
+  const timing = await resolveResourceTiming(url, startMs);
+  const bytes = measureByteProvenance(timing, rawText);
+  const networkMs =
+    timing && timing.responseEnd > timing.startTime
+      ? timing.responseEnd - timing.startTime
+      : fallbackElapsedMs;
+  const ttfbMs =
+    timing && timing.responseStart > timing.requestStart
+      ? timing.responseStart - timing.requestStart
+      : null;
+
+  return {
+    source: 'edge',
+    elapsedMs: networkMs,
+    ttfbMs,
+    requests: 1,
+    bytes: { value: bytes.value, kind: bytes.kind },
+    rawBytes: bytes.decodedBytes,
+    edgePop: extractCloudflarePop(response.headers.get('cf-ray')),
+    cfCacheStatus:
+      (response.headers.get('cf-cache-status') || '').toUpperCase() || null,
+    encoding: response.headers.get('content-encoding') || null,
+    fromBrowserHttpCache: bytes.kind === 'cache',
+  };
+}
+
+export async function clearAllClientCaches() {
+  memoryCache.clear();
+  await clearLocalArchive();
+}
 
 export function isLeapYear(year) {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
@@ -57,12 +248,7 @@ export function isLeapYear(year) {
 // America/New_York prevents Eastern Hemisphere clients from requesting
 // tomorrow's unpublished date and hitting premature 404s.
 export function getApodCalendarToday(now = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: APOD_TIMEZONE,
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-  }).formatToParts(now);
+  const parts = APOD_DATE_FORMATTER.formatToParts(now);
 
   const values = {};
   for (const part of parts) {
@@ -102,8 +288,7 @@ export function getValidApodYears(month, day, now = new Date()) {
 
   // APOD launched on June 16, 1995, skipped June 17–19, and ran daily from
   // June 20, 1995 onward.
-  const launchedIn1995 =
-    m > 6 || (m === 6 && (d === 16 || d >= 20));
+  const launchedIn1995 = m > 6 || (m === 6 && (d === 16 || d >= 20));
   const startYear = launchedIn1995 ? 1995 : 1996;
 
   const years = [];
@@ -117,23 +302,39 @@ export function getValidApodYears(month, day, now = new Date()) {
   return years;
 }
 
-function decodeHtmlEntities(text) {
-  return text
+function decodeHtmlEntities(text = '') {
+  return String(text)
     .replace(/&nbsp;|\u00a0/g, ' ')
-    .replace(/&#0*39;|&apos;/g, "'")
-    .replace(/&#8211;|&ndash;/g, '–')
-    .replace(/&#8212;|&mdash;/g, '—')
-    .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>');
+    .replace(/&#0*39;|&apos;|&#x27;/gi, "'")
+    .replace(/&#8211;|&ndash;/gi, '–')
+    .replace(/&#8212;|&mdash;/gi, '—')
+    .replace(/&#8216;|&lsquo;/gi, '‘')
+    .replace(/&#8217;|&rsquo;/gi, '’')
+    .replace(/&#8220;|&ldquo;/gi, '“')
+    .replace(/&#8221;|&rdquo;/gi, '”')
+    .replace(/&quot;/gi, '"')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number(dec);
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : _;
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : _;
+    });
 }
 
 export function sanitizeExplanation(rawHtml = '') {
   // WHY: NASA's raw `explanation` markup prefixes prose with an inline
   // "Explanation:" header and appends a "Tomorrow's picture:" footer containing
   // broken relative links to the legacy `apod.nasa.gov` server.
-  const withoutFooter = rawHtml
+  const withoutFooter = String(rawHtml)
     .replace(
       /<br\s*\/?>\s*(?:<br\s*\/?>\s*)?<(?:strong|b)>\s*Tomorrow['’]s picture:[\s\S]*$/i,
       ''
@@ -153,19 +354,96 @@ export function sanitizeExplanation(rawHtml = '') {
 }
 
 export function sanitizeCredit(rawCredit = '') {
-  const plain = decodeHtmlEntities(
-    rawCredit
+  let text = decodeHtmlEntities(
+    String(rawCredit)
       .replace(/<(?:br|p)\b[^>]*>/gi, ' / ')
       .replace(/<[^>]+>/g, '')
-      .replace(/^(?:Image\s+Credit(?:\s*&\s*Copyright)?\s*:?\s*)/i, '')
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!text) return '';
+
+  // WHY: A small handful of legacy NASA APOD entries had page footer markup
+  // ("Tomorrow's picture:", nav bar, or "Authors & editors:") scraped into
+  // the credit field; drop broken footer noise instead of showing nav links.
+  if (
+    /Tomorrow['’]s picture:|<\s*\|\s*Archive\s*\||Authors\s*&\s*editors:/i.test(
+      text
+    )
+  ) {
+    return '';
+  }
+
+  text = text.replace(/^[\/\-\s]+/, '');
+
+  // Repair dangling "& Copyright:" / "& License:" left when an earlier regex
+  // stripped "Image Credit" across a line break.
+  text = text.replace(/^&\s*(Copyright|Licen[cs]e)\s*:?\s*/i, (_, kind) =>
+    /^licen/i.test(kind) ? 'Credit & License: ' : 'Credit & Copyright: '
   );
 
-  return plain.replace(/\s+/g, ' ').trim();
+  // Normalize image-credit prefixes to consistent labels while preserving
+  // copyright notices and media-specific labels (Video/Illustration Credit).
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = text
+      .replace(
+        /^(?:Images?\s+)?Credits?\s*(?:&|and)\s*Copyright\s*:?\s*/i,
+        'Credit & Copyright: '
+      )
+      .replace(
+        /^(?:Images?\s+)?Credits?\s*(?:&|and)\s*Licen[cs]e\s*:?\s*/i,
+        'Credit & License: '
+      )
+      .replace(/^(?:Images?\s+)?Credits?\s*:\s*/i, 'Credit: ')
+      .replace(/^Images?\s+Credits?\s+(?!&|and\b)/i, 'Credit: ')
+      .replace(
+        /^Credit:\s+(?=(?:[A-Za-z][A-Za-z &\/-]{0,35}\s+)?Credits?\b)/i,
+        ''
+      );
+    if (next === text) break;
+    text = next;
+  }
+
+  text = text.replace(
+    /^([A-Za-z][A-Za-z &\/-]{0,30}\s+Credits?\s*(?:&|and)\s*(?:Copyright|Licen[cs]e))\s+(?!:)/i,
+    '$1: '
+  );
+  text = text.replace(/^Credits?\s+(?!&|(?:and|by|to|for|of)\b)/i, 'Credit: ');
+  text = text.replace(
+    /^Credit:\s+Credit(\s*&\s*(?:Copyright|License))?:\s*/i,
+    (_, suffix) => `Credit${suffix || ''}: `
+  );
+
+  text = text
+    .replace(/\(\s+/g, '(')
+    .replace(/\s+\)/g, ')')
+    .replace(/\s+([,;:.])/g, '$1')
+    .replace(/;\s*\/\s*/g, '; ')
+    .replace(/\s*\/\s*\/\s*/g, ' / ')
+    .replace(/\s+/g, ' ')
+    .replace(/[\s\/]+$/, '')
+    .trim();
+
+  if (!text || /^Credits?(?:\s*&\s*(?:Copyright|License))?:?$/i.test(text)) {
+    return '';
+  }
+
+  const hasLabel =
+    /^(?:[A-Za-z][A-Za-z &\/-]{0,35}\s+)?Credits?(?:\s*(?:&|and)\s*[^:]{1,28})?:/i.test(
+      text
+    );
+  if (!hasLabel) {
+    text = `Credit: ${text}`;
+  }
+
+  return text;
 }
 
 function normalizeProtocolUrl(url) {
-  if (!url) return null;
+  if (!url || typeof url !== 'string') return null;
   const trimmed = url.trim().replace(/&#0*38;|&amp;/g, '&');
+  if (!trimmed) return null;
   const candidate = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
 
   try {
@@ -218,7 +496,7 @@ async function resolveVimeoThumbnail(embedUrl, signal) {
     const oembedUrl = `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(
       cleanVimeoUrl
     )}`;
-    const res = await fetch(oembedUrl, { signal });
+    const res = await fetch(oembedUrl, { signal, priority: 'low' });
     if (!res.ok) return null;
     const data = await res.json();
     return normalizeProtocolUrl(data.thumbnail_url) || null;
@@ -233,7 +511,7 @@ export function normalizeApodRecord(raw, requestedYear) {
   // WHY: Pre-2015 entries and video posts in NASA's WordPress migration often
   // set top-level `hdurl` to a generic `news-thumbnail.png` graphic while
   // embedding the real `<img>`, `<source>`, or `<iframe>` URL in `basic_html`.
-  const basicHtml = raw.basic_html || '';
+  const basicHtml = typeof raw.basic_html === 'string' ? raw.basic_html : '';
   const htmlImgMatch = basicHtml.match(/<img[^>]+src=["']([^"']+)["']/i);
   const htmlFullLinkMatch = basicHtml.match(
     /<a[^>]+href=["']([^"']+\.(?:jpg|jpeg|png|gif|webp))["'][^>]*>\s*<img/i
@@ -246,11 +524,16 @@ export function normalizeApodRecord(raw, requestedYear) {
   );
 
   const rawHdUrl = normalizeProtocolUrl(raw.hdurl);
-  const hasValidHdUrl =
-    Boolean(rawHdUrl) && !rawHdUrl.includes(PLACEHOLDER_THUMB_FRAGMENT);
+  const hasValidHdUrl = !isUnusableImageUrl(rawHdUrl);
 
   const htmlImgUrl = normalizeProtocolUrl(htmlImgMatch?.[1]);
   const htmlFullImgUrl = normalizeProtocolUrl(htmlFullLinkMatch?.[1]);
+  const usableHtmlImgUrl = !isUnusableImageUrl(htmlImgUrl) ? htmlImgUrl : null;
+  const usableHtmlFullImgUrl = !isUnusableImageUrl(htmlFullImgUrl)
+    ? htmlFullImgUrl
+    : null;
+  const promotedAemUrl =
+    promoteAemRenditionUrl(rawHdUrl) || promoteAemRenditionUrl(htmlImgUrl);
   const videoUrl = normalizeProtocolUrl(htmlVideoSourceMatch?.[1]);
   const iframeUrl = normalizeProtocolUrl(htmlIframeMatch?.[1]);
 
@@ -259,11 +542,13 @@ export function normalizeApodRecord(raw, requestedYear) {
     mediaType = 'video';
   } else if (iframeUrl || raw.media_type === 'iframe') {
     mediaType = 'iframe';
-  } else if (raw.media_type === 'video' && !htmlImgUrl && !hasValidHdUrl) {
+  } else if (raw.media_type === 'video' && !usableHtmlImgUrl && !hasValidHdUrl) {
     mediaType = 'video';
   }
 
-  const validImageUrl = hasValidHdUrl ? rawHdUrl : htmlImgUrl || null;
+  const validImageUrl = hasValidHdUrl
+    ? rawHdUrl
+    : usableHtmlImgUrl || usableHtmlFullImgUrl || promotedAemUrl || null;
   const ytThumbUrl = extractYouTubeThumbnail(iframeUrl);
   const rawPosterUrl = validImageUrl || ytThumbUrl || null;
 
@@ -273,7 +558,7 @@ export function normalizeApodRecord(raw, requestedYear) {
   );
   const thumbUrl = buildSizedImageUrl(rawPosterUrl, 640);
   const posterUrl = buildSizedImageUrl(rawPosterUrl, 1600);
-  const hdImageUrl = htmlFullImgUrl || validImageUrl;
+  const hdImageUrl = usableHtmlFullImgUrl || validImageUrl;
 
   const dateStr = raw.date || `${requestedYear}`;
   const year = Number(String(dateStr).slice(0, 4)) || requestedYear;
@@ -305,18 +590,230 @@ export function getCachedApodByDate(year, month, day) {
   return memoryCache.get(slug);
 }
 
+function setBoundedMemoryRecord(slug, value) {
+  if (memoryCache.has(slug)) {
+    memoryCache.delete(slug);
+  } else if (memoryCache.size >= MAX_MEMORY_RECORDS) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (oldestKey !== undefined) memoryCache.delete(oldestKey);
+  }
+  memoryCache.set(slug, value);
+}
+
+export function cacheShardRecordsInMemory(records) {
+  if (!Array.isArray(records)) return;
+  for (const record of records) {
+    if (!record?.date || record.date.length < 10) continue;
+    const year = Number(record.date.slice(0, 4));
+    const month = Number(record.date.slice(5, 7));
+    const day = Number(record.date.slice(8, 10));
+    setBoundedMemoryRecord(formatApodSlug(year, month, day), record);
+  }
+}
+
 export function preloadApodImage(url) {
   if (typeof window === 'undefined' || !url || preloadedImageUrls.has(url)) {
     return;
   }
+  if (preloadedImageUrls.size >= MAX_PRELOADED_IMAGES) {
+    const oldestUrl = preloadedImageUrls.values().next().value;
+    if (oldestUrl !== undefined) preloadedImageUrls.delete(oldestUrl);
+  }
   preloadedImageUrls.add(url);
   const img = new window.Image();
   img.decoding = 'async';
+  // WHY: Keep speculative neighbor preloads at low priority so they never
+  // compete with the active hero stage `<img fetchpriority="high">`.
+  if ('fetchPriority' in img) {
+    img.fetchPriority = 'low';
+  }
   img.src = url;
 }
 
 function createAbortError() {
   return new DOMException('The operation was aborted.', 'AbortError');
+}
+
+/**
+ * Fetches a single normalized APOD record in ONE HTTP request from Cloudflare
+ * R2 (`v1/dates/YYYY-MM-DD.json`, ~0.8 KB Brotli). Returns `{ notFound: true }`
+ * on HTTP 404 so callers distinguish missing dates from successful hits.
+ */
+export async function fetchEdgeDate(
+  year,
+  month,
+  day,
+  { signal, bypassBrowserCache = false } = {}
+) {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
+  const isoDate = formatIsoDate(year, month, day);
+  const url = `${EDGE_DATA_BASE}/v1/dates/${isoDate}.json`;
+  const t0 = performance.now();
+
+  const response = await fetch(url, {
+    signal,
+    cache: bypassBrowserCache ? 'no-store' : 'default',
+  });
+
+  if (response.status === 404) {
+    const rawText = await response.text().catch(() => '');
+    const fallbackMs = performance.now() - t0;
+    const telemetry = await readEdgeTelemetry(
+      response,
+      url,
+      rawText,
+      t0,
+      fallbackMs
+    );
+    return {
+      record: null,
+      notFound: true,
+      persistPromise: null,
+      telemetry,
+    };
+  }
+
+  if (!response.ok) {
+    throw new Error(`Edge date fetch failed for ${isoDate} (HTTP ${response.status})`);
+  }
+
+  const rawText = await response.text();
+  const fallbackMs = performance.now() - t0;
+  const record = repairCachedRecordUrls(JSON.parse(rawText));
+  const telemetry = await readEdgeTelemetry(
+    response,
+    url,
+    rawText,
+    t0,
+    fallbackMs
+  );
+
+  const persistPromise = record ? putLocalDate(record).catch(() => {}) : null;
+
+  return {
+    record,
+    notFound: false,
+    persistPromise,
+    telemetry,
+  };
+}
+
+/**
+ * Fetches all historical records for a calendar date in ONE HTTP request from
+ * Cloudflare R2 (`v1/shards/MM-DD.json`, ~15 KB Brotli).
+ */
+export async function fetchEdgeShard(
+  month,
+  day,
+  { signal, bypassBrowserCache = false } = {}
+) {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
+  const shardId = formatShardId(month, day);
+  const url = `${EDGE_DATA_BASE}/v1/shards/${shardId}.json`;
+  const t0 = performance.now();
+
+  const response = await fetch(url, {
+    signal,
+    // WHY: `no-store` bypasses the browser's local HTTP cache without adding
+    // `If-None-Match` or `Cache-Control` revalidation headers, keeping the
+    // cross-origin GET a simple request (zero CORS OPTIONS preflight).
+    cache: bypassBrowserCache ? 'no-store' : 'default',
+  });
+
+  if (!response.ok) {
+    throw new Error(`Edge shard fetch failed for ${shardId} (HTTP ${response.status})`);
+  }
+
+  const payload = await response.json();
+  const fallbackMs = performance.now() - t0;
+  const records = Array.isArray(payload?.records)
+    ? payload.records.map(repairCachedRecordUrls)
+    : [];
+  const telemetry = await readEdgeTelemetry(
+    response,
+    url,
+    null,
+    t0,
+    fallbackMs
+  );
+
+  cacheShardRecordsInMemory(records);
+  const persistPromise = putLocalShard(month, day, payload).catch(() => {});
+
+  return {
+    records,
+    persistPromise,
+    telemetry,
+  };
+}
+
+/**
+ * Reads a single exact YYYY-MM-DD record from browser RAM / IndexedDB with
+ * zero network calls.
+ */
+export async function fetchLocalDate(year, month, day) {
+  const t0 = performance.now();
+  const { record, tier } = await getLocalDate(year, month, day);
+  const elapsedMs = performance.now() - t0;
+  const cleanRecord = record ? repairCachedRecordUrls(record) : null;
+
+  return {
+    hit: Boolean(cleanRecord),
+    record: cleanRecord,
+    telemetry: {
+      source: 'local',
+      elapsedMs,
+      requests: 0,
+      bytes: { value: 0, kind: 'wire' },
+      storageTier: tier,
+    },
+  };
+}
+
+/**
+ * Reads a calendar date's shard directly from browser RAM / IndexedDB with
+ * zero network calls.
+ */
+export async function fetchLocalShard(month, day) {
+  const t0 = performance.now();
+  const { shard, tier } = await getLocalShard(month, day);
+  const elapsedMs = performance.now() - t0;
+
+  if (!shard || !Array.isArray(shard.records)) {
+    return {
+      hit: false,
+      records: [],
+      telemetry: {
+        source: 'local',
+        elapsedMs,
+        requests: 0,
+        bytes: { value: 0, kind: 'wire' },
+        storageTier: tier,
+      },
+    };
+  }
+
+  const cleanRecords = shard.records.map(repairCachedRecordUrls);
+  cacheShardRecordsInMemory(cleanRecords);
+
+  return {
+    hit: true,
+    records: cleanRecords,
+    fetchedAt: shard.fetchedAt || null,
+    telemetry: {
+      source: 'local',
+      elapsedMs,
+      requests: 0,
+      bytes: { value: 0, kind: 'wire' },
+      storageTier: tier,
+    },
+  };
 }
 
 function attachCallerSignal(entry, signal) {
@@ -334,8 +831,20 @@ function attachCallerSignal(entry, signal) {
   entry.waiters += 1;
 
   return new Promise((resolve, reject) => {
-    const onAbort = () => {
+    // INVARIANT: Each caller attachment transitions once (`active -> settled |
+    // aborted`) so `entry.waiters` is never decremented twice on abort races.
+    let settled = false;
+
+    const releaseWaiter = () => {
+      if (settled) return false;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
       entry.waiters -= 1;
+      return true;
+    };
+
+    const onAbort = () => {
+      if (!releaseWaiter()) return;
       if (entry.waiters <= 0) {
         entry.controller.abort();
       }
@@ -346,32 +855,35 @@ function attachCallerSignal(entry, signal) {
 
     entry.promise.then(
       (value) => {
-        signal.removeEventListener('abort', onAbort);
-        entry.waiters -= 1;
+        if (!releaseWaiter()) return;
         resolve(value);
       },
       (err) => {
-        signal.removeEventListener('abort', onAbort);
-        entry.waiters -= 1;
+        if (!releaseWaiter()) return;
         reject(err);
       }
     );
   });
 }
 
-export async function fetchApodByDate(year, month, day, { signal } = {}) {
+export async function fetchApodByDate(
+  year,
+  month,
+  day,
+  { signal, bypassCache = false, priority, onResponseMetrics } = {}
+) {
   if (signal?.aborted) {
     throw createAbortError();
   }
 
   const slug = formatApodSlug(year, month, day);
 
-  if (memoryCache.has(slug)) {
+  if (!bypassCache && memoryCache.has(slug)) {
     const cached = memoryCache.get(slug);
     return cached === 'unavailable' ? null : cached;
   }
 
-  if (inFlightRequests.has(slug)) {
+  if (!bypassCache && inFlightRequests.has(slug)) {
     return attachCallerSignal(inFlightRequests.get(slug), signal);
   }
 
@@ -384,13 +896,38 @@ export async function fetchApodByDate(year, month, day, { signal } = {}) {
 
   entry.promise = (async () => {
     try {
-      const response = await fetch(`${APOD_API_BASE}/${slug}`, {
+      const fetchOptions = {
         signal: controller.signal,
-      });
+      };
+      if (priority) {
+        fetchOptions.priority = priority;
+      }
+      if (bypassCache) {
+        fetchOptions.cache = 'no-store';
+      }
+
+      const url = `${APOD_API_BASE}/${slug}`;
+      const t0 = performance.now();
+      const response = await fetch(url, fetchOptions);
 
       if (response.status === 404) {
-        memoryCache.set(slug, 'unavailable');
-        scheduleSessionCachePersist();
+        const fallbackMs = performance.now() - t0;
+        const timing = await resolveResourceTiming(url, t0);
+        const hasTimingSpan = Boolean(timing && timing.responseEnd > timing.startTime);
+        const durationMs = hasTimingSpan
+          ? timing.responseEnd - timing.startTime
+          : fallbackMs;
+        onResponseMetrics?.({
+          bytes: timing && timing.transferSize > 0 ? timing.transferSize : 0,
+          byteKind: timing && timing.transferSize > 0 ? 'wire' : 'unknown',
+          requests: 1,
+          durationMs,
+          startTime: hasTimingSpan ? timing.startTime : null,
+          responseEnd: hasTimingSpan ? timing.responseEnd : null,
+        });
+        if (!bypassCache) {
+          setBoundedMemoryRecord(slug, 'unavailable');
+        }
         return null;
       }
 
@@ -400,7 +937,24 @@ export async function fetchApodByDate(year, month, day, { signal } = {}) {
         );
       }
 
-      const data = await response.json();
+      const rawText = await response.text();
+      const fallbackMs = performance.now() - t0;
+      const timing = await resolveResourceTiming(url, t0);
+      const hasTimingSpan = Boolean(timing && timing.responseEnd > timing.startTime);
+      const durationMs = hasTimingSpan
+        ? timing.responseEnd - timing.startTime
+        : fallbackMs;
+      const byteMeasure = measureByteProvenance(timing, rawText);
+      onResponseMetrics?.({
+        bytes: byteMeasure.value,
+        byteKind: byteMeasure.kind,
+        requests: 1,
+        durationMs,
+        startTime: hasTimingSpan ? timing.startTime : null,
+        responseEnd: hasTimingSpan ? timing.responseEnd : null,
+      });
+
+      const data = JSON.parse(rawText);
       const record = normalizeApodRecord(data, year);
 
       if (
@@ -409,10 +963,21 @@ export async function fetchApodByDate(year, month, day, { signal } = {}) {
         !record.posterUrl &&
         record.iframeUrl?.includes('vimeo.com')
       ) {
+        const vimeoT0 = performance.now();
         const vimeoThumb = await resolveVimeoThumbnail(
           record.iframeUrl,
           controller.signal
         );
+        // Report the extra Vimeo oEmbed round-trip honestly without claiming
+        // decoded bytes for a CORS-opaque response.
+        onResponseMetrics?.({
+          bytes: 0,
+          byteKind: 'unknown',
+          requests: 1,
+          durationMs: performance.now() - vimeoT0,
+          startTime: null,
+          responseEnd: null,
+        });
         if (vimeoThumb) {
           record.posterUrl = vimeoThumb;
           record.imageUrl = vimeoThumb;
@@ -420,14 +985,19 @@ export async function fetchApodByDate(year, month, day, { signal } = {}) {
         }
       }
 
-      memoryCache.set(slug, record || 'unavailable');
-      scheduleSessionCachePersist();
+      if (!bypassCache) {
+        setBoundedMemoryRecord(slug, record || 'unavailable');
+      }
       return record;
     } finally {
-      inFlightRequests.delete(slug);
+      if (!bypassCache) {
+        inFlightRequests.delete(slug);
+      }
     }
   })();
 
-  inFlightRequests.set(slug, entry);
+  if (!bypassCache) {
+    inFlightRequests.set(slug, entry);
+  }
   return attachCallerSignal(entry, signal);
 }
