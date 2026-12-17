@@ -50,31 +50,44 @@ function isUnusableImageUrl(url) {
   );
 }
 
-// WHY: NASA's Adobe Experience Manager (AEM) CMS occasionally exports a 48x48
-// `cq5dam.thumbnail` rendition path into `hdurl` / `<img src>` instead of the
-// full asset. Promoting `/content/dam/<path>/jcr:content/renditions/...` to
-// `/dynamicimage/assets/<path>` recovers the full-resolution master asset.
-function promoteAemRenditionUrl(url) {
+// WHY: NASA's Adobe Experience Manager (AEM) CMS occasionally exports either a
+// 48x48 `cq5dam.thumbnail` rendition path OR an unresized 5–26 MB `/content/dam/`
+// master asset into `hdurl` / `<img src>`. Promoting both shapes to
+// `/dynamicimage/assets/<path>` routes imagery through NASA's CloudFront CDN
+// where `?w=1800&fit=clip` and `?w=640&fit=clip` resize cleanly.
+function promoteAemAssetUrl(url) {
   if (!url) return null;
-  const match = url.match(
+  const renditionMatch = url.match(
     /^https?:\/\/assets\.science\.nasa\.gov\/content\/dam\/(.+?)\/jcr:content\/renditions\/.+$/i
   );
-  return match
-    ? `https://assets.science.nasa.gov/dynamicimage/assets/${match[1]}`
+  if (renditionMatch) {
+    return `https://assets.science.nasa.gov/dynamicimage/assets/${renditionMatch[1]}`;
+  }
+  const rawDamMatch = url.match(
+    /^https?:\/\/assets\.science\.nasa\.gov\/content\/dam\/(.+\.(?:jpe?g|png|webp))(?:\?.*)?$/i
+  );
+  return rawDamMatch
+    ? `https://assets.science.nasa.gov/dynamicimage/assets/${rawDamMatch[1]}`
     : null;
 }
 
 // WHY: Older IndexedDB caches or pre-TTL Edge copies may still hold AEM 48x48
-// `cq5dam.thumbnail` URLs for 6 Sept–Nov 2026 entries. Upgrading at the read
-// boundary keeps happy-path reads zero-allocation while fixing stale caches
-// immediately without forcing users to clear local storage.
+// `cq5dam.thumbnail` URLs or raw multi-megabyte `/content/dam/` master URLs.
+// Upgrading at the read boundary keeps happy-path reads zero-allocation while
+// fixing stale caches immediately without forcing users to clear local storage.
 export function repairCachedRecordUrls(record) {
-  if (!record || !record.imageUrl || !isUnusableImageUrl(record.imageUrl)) {
+  if (!record || !record.imageUrl) {
+    return record;
+  }
+  const promoted = promoteAemAssetUrl(record.imageUrl);
+  if (!isUnusableImageUrl(record.imageUrl) && !promoted) {
     return record;
   }
   const masterUrl =
-    (!isUnusableImageUrl(record.hdImageUrl) ? record.hdImageUrl : null) ||
-    promoteAemRenditionUrl(record.imageUrl);
+    promoted ||
+    (!isUnusableImageUrl(record.hdImageUrl)
+      ? promoteAemAssetUrl(record.hdImageUrl) || record.hdImageUrl
+      : null);
   if (!masterUrl) return record;
   return {
     ...record,
@@ -336,7 +349,7 @@ export function sanitizeExplanation(rawHtml = '') {
   // broken relative links to the legacy `apod.nasa.gov` server.
   const withoutFooter = String(rawHtml)
     .replace(
-      /<br\s*\/?>\s*(?:<br\s*\/?>\s*)?<(?:strong|b)>\s*Tomorrow['’]s picture:[\s\S]*$/i,
+      /<br\s*\/?>\s*(?:<br\s*\/?>\s*)?<(?:strong|b)>\s*(?:Tomorrow['’]s picture|Gallery|Your Sky Surprise):[\s\S]*$/i,
       ''
     )
     .replace(/^[\s\S]*?<(?:strong|b)>\s*Explanation:\s*<\/(?:strong|b)>\s*/i, '');
@@ -462,20 +475,22 @@ function normalizeProtocolUrl(url) {
 // `?w=640&fit=clip` (~40 KB) for Contact Sheet cards cuts transfer and decode
 // latency by 90–96% without sacrificing Retina crispness.
 export function buildSizedImageUrl(url, targetWidth) {
-  if (!url || !url.includes(DYNAMIC_IMAGE_HOST)) {
-    return url;
+  if (!url) return url;
+  const normalizedUrl = promoteAemAssetUrl(url) || url;
+  if (!normalizedUrl.includes(DYNAMIC_IMAGE_HOST)) {
+    return normalizedUrl;
   }
 
-  const basePath = url.split('?')[0];
+  const basePath = normalizedUrl.split('?')[0];
   if (basePath.toLowerCase().endsWith('.gif')) {
-    return url;
+    return normalizedUrl;
   }
 
-  const widthMatch = url.match(/[?&]w=(\d+)/);
+  const widthMatch = normalizedUrl.match(/[?&]w=(\d+)/);
   const declaredWidth = widthMatch ? Number(widthMatch[1]) : 0;
 
   if (declaredWidth > 0 && declaredWidth <= targetWidth) {
-    return url;
+    return normalizedUrl;
   }
 
   return `${basePath}?w=${targetWidth}&fit=clip`;
@@ -533,7 +548,7 @@ export function normalizeApodRecord(raw, requestedYear) {
     ? htmlFullImgUrl
     : null;
   const promotedAemUrl =
-    promoteAemRenditionUrl(rawHdUrl) || promoteAemRenditionUrl(htmlImgUrl);
+    promoteAemAssetUrl(rawHdUrl) || promoteAemAssetUrl(htmlImgUrl);
   const videoUrl = normalizeProtocolUrl(htmlVideoSourceMatch?.[1]);
   const iframeUrl = normalizeProtocolUrl(htmlIframeMatch?.[1]);
 
